@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Record your answer</title>
+<style>body{font-family:system-ui,Arial,sans-serif;max-width:480px;margin:0 auto;padding:20px;text-align:center;color:#1b2333;background:#f3f5f9}
+button{font-size:18px;padding:14px 22px;margin:8px;border:0;border-radius:12px;background:#1f9d8a;color:#fff}canvas,audio{display:block;width:100%;margin:10px 0}</style></head>
+<body><h3 id="q"></h3><p>Speak in Hindi, English or Hinglish (up to 60 seconds).</p>
+<button id="rec">&#127908; Start speaking</button><canvas id="wv" width="300" height="70"></canvas><p id="msg"></p><audio id="play" controls hidden></audio><button id="send" hidden>Send to journey</button>
+<script>
+var p=new URLSearchParams(location.hash.slice(1)),el=function(i){return document.getElementById(i)},r=null,timer,wav='';
+el('q').textContent=p.get('q')||'Record your answer';
+el('rec').onclick=function(){
+ if(r&&r.state==='recording'){r.stop();return}
+ navigator.mediaDevices.getUserMedia({audio:true}).then(function(st){
+  var ac=new (window.AudioContext||window.webkitAudioContext)(),an=ac.createAnalyser(),parts=[],g=el('wv').getContext('2d');
+  an.fftSize=128;ac.createMediaStreamSource(st).connect(an);var data=new Uint8Array(an.frequencyBinCount);
+  r=new MediaRecorder(st);r.ondataavailable=function(e){parts.push(e.data)};
+  r.onstop=function(){clearTimeout(timer);st.getTracks().forEach(function(t){t.stop()});ac.close();el('rec').textContent='Record again';convert(new Blob(parts,{type:r.mimeType}))};
+  r.start();timer=setTimeout(function(){r.stop()},60000);el('rec').textContent='Stop';el('msg').textContent='Recording...';el('send').hidden=el('play').hidden=true;
+  (function draw(){if(r.state==='inactive')return;requestAnimationFrame(draw);an.getByteFrequencyData(data);g.clearRect(0,0,300,70);g.fillStyle='#1f9d8a';for(var i=0;i<40;i++){var h=3+data[i]/255*64;g.fillRect(i*7.5,35-h/2,5,h)}})();
+ }).catch(function(){el('msg').textContent='Please allow the microphone for this page, then try again.'});
+};
+function convert(blob){
+ el('msg').textContent='Preparing...';el('play').src=URL.createObjectURL(blob);
+ var ac=new (window.AudioContext||window.webkitAudioContext)();
+ blob.arrayBuffer().then(function(b){return ac.decodeAudioData(b)}).then(function(a){
+  ac.close();var off=new OfflineAudioContext(1,Math.ceil(a.duration*16000),16000),s=off.createBufferSource();s.buffer=a;s.connect(off.destination);s.start();return off.startRendering();
+ }).then(function(a){
+  var d=a.getChannelData(0),v=new DataView(new ArrayBuffer(44+d.length*2));
+  function w(o,t){for(var i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))}
+  w(0,'RIFF');v.setUint32(4,36+d.length*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,d.length*2,true);
+  for(var i=0;i<d.length;i++)v.setInt16(44+i*2,Math.max(-1,Math.min(1,d[i]))*32767,true);
+  var f=new FileReader();f.onload=function(){wav=f.result.split(',')[1];el('msg').textContent='Listen, then send.';el('play').hidden=el('send').hidden=false};f.readAsDataURL(new Blob([v]));
+ }).catch(function(){el('msg').textContent='Could not process the audio. Please record again.'});
+}
+el('send').onclick=function(){
+ var o=p.get('o')||'';
+ if(!window.opener||!/^https:\/\/[a-z0-9.-]+\.googleusercontent\.com$/.test(o)){el('msg').textContent='The journey tab is not connected. Close this page and tap Start speaking in the journey again.';return}
+ window.opener.postMessage({ljTask:p.get('t'),wav:wav},o);
+ el('send').hidden=true;el('msg').textContent='Sent. Go back to the journey and tap Submit answer.';setTimeout(function(){window.close()},800);
+};
+</script></body></html>
