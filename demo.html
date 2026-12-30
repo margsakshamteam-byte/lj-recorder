@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demo Test</title>
+<style>
+body{margin:0 auto;max-width:520px;padding:12px;font-family:system-ui,sans-serif;background:#eef4fb;color:#12243d}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin-top:8px;border-radius:8px;border:1px solid #1f5aa0}
+button{background:#1f5aa0;color:#fff}
+#bubble{background:#fff;border:3px solid #1f5aa0;border-radius:24px;padding:16px;min-height:80px;font-size:1.15rem;position:relative;margin-bottom:16px}
+#bubble:after{content:"";position:absolute;left:calc(50% - 8px);bottom:-10px;width:14px;height:14px;background:#fff;border:solid #1f5aa0;border-width:0 3px 3px 0;transform:rotate(45deg)}
+img{width:100%;border-radius:8px}
+[hidden]{display:none}
+/* PC / horizontal screens: customer on the left, everything else on the right. Phones keep the stacked layout. */
+@media (min-width:800px) and (orientation:landscape){
+  body{max-width:1200px}
+  #demo:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:repeat(7,auto) 1fr;column-gap:24px;height:calc(100vh - 24px);height:calc(100dvh - 24px)}
+  #demo>*{grid-column:2;min-width:0}
+  #demo>#pic{grid-column:1;grid-row:1/-1;width:100%;height:100%;min-height:0;object-fit:contain}
+  #head{grid-row:1;margin:0 0 8px}
+  #bubble{grid-row:2;margin:0}
+  #bubble:after{left:-10px;bottom:calc(50% - 7px);border-width:0 0 3px 3px}
+  #mic{grid-row:3}#heard{grid-row:4}#send{grid-row:5}#next{grid-row:6}
+  #demo>#msg{grid-row:7}
+}
+</style></head><body>
+<div id="login"><h2>Demo Test</h2><input id="name" placeholder="Your name"><input id="code" placeholder="Employee / Partner Code"><button id="start">Start</button></div>
+<div id="demo" hidden><p id="head"></p><div id="bubble"></div><img id="pic" alt="Customer">
+<button id="mic" hidden>Tap to record</button><audio id="heard" controls hidden style="width:100%;margin-top:8px"></audio><button id="send" hidden>Submit answer</button><button id="next" hidden>Next</button></div>
+<p id="msg" role="status"></p>
+<script>
+const $ = id => document.getElementById(id), P = new URLSearchParams(location.hash.slice(1));
+const player = new Audio();
+let attempt, index = 0, recorder, wav, timer, typing;
+async function api(action, ...args){
+  const res = await fetch(P.get('api'), { method:'POST', body: JSON.stringify({ action, params:[P.get('id'), P.get('k'), ...args] }) });
+  const o = await res.json();
+  if(!o.success) throw new Error(o.message);
+  return o;
+}
+const say = t => $('msg').textContent = t;
+
+$('start').onclick = async () => {
+  player.play().catch(()=>{});   // unlocks sound on phones
+  $('start').disabled = true; say('Starting...');
+  try{
+    const o = await api('dtStart', $('code').value, $('name').value);
+    attempt = o.attempt; index = o.index;
+    await show(); $('demo').append($('msg')); $('login').hidden = true; $('demo').hidden = false;
+  }catch(e){ say(e.message); $('start').disabled = false; }
+};
+
+async function show(){
+  say('Customer is coming...');
+  const s = await api('dtScene', attempt, index);
+  ['mic','heard','send','next'].forEach(i => $(i).hidden = true);
+  $('head').textContent = s.stage + ' (' + (index+1) + ' of ' + s.total + ')';
+  $('pic').src = 'data:image/jpeg;base64,' + s.image;
+  $('bubble').textContent = ''; say('');
+  speak(s);
+}
+function speak(s){
+  let ended = false;
+  const done = () => { if(ended) return; ended = true; clearInterval(typing); $('bubble').textContent = s.question; $('mic').hidden = false; $('mic').textContent = 'Tap to record'; };
+  const type = seconds => { let n = 0; typing = setInterval(() => { $('bubble').textContent = s.question.slice(0, ++n); if(n >= s.question.length) clearInterval(typing); }, seconds*900/s.question.length); };
+  const device = () => {
+    const u = new SpeechSynthesisUtterance(s.question);
+    u.lang = /[\u0900-\u097F]/.test(s.question) ? 'hi-IN' : 'en-IN'; u.pitch = 0.7;
+    u.onend = u.onerror = done; type(s.question.length/13); speechSynthesis.speak(u);
+    setTimeout(done, s.question.length*120 + 4000);
+  };
+  if(!s.voice) return device();
+  player.onloadedmetadata = () => type(player.duration);
+  player.onended = done;
+  player.src = 'data:audio/wav;base64,' + s.voice;
+  player.play().catch(device);
+}
+
+$('mic').onclick = async () => {
+  if(recorder && recorder.state === 'recording') return recorder.stop();
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({ audio:true }), parts = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => parts.push(e.data);
+    recorder.onstop = async () => {
+      clearTimeout(timer); stream.getTracks().forEach(t => t.stop());
+      const blob = await toWav(new Blob(parts));
+      $('heard').src = URL.createObjectURL(blob); $('heard').hidden = $('send').hidden = false;
+      $('mic').textContent = 'Record again';
+      const r = new FileReader(); r.onload = () => wav = r.result.split(',')[1]; r.readAsDataURL(blob);
+    };
+    recorder.start(); $('send').hidden = $('heard').hidden = true;
+    $('mic').textContent = 'Stop recording';
+    timer = setTimeout(() => recorder.stop(), 59000);
+  }catch(e){ say('Please allow the microphone and try again.'); }
+};
+async function toWav(blob){
+  const ctx = new AudioContext(), src = await ctx.decodeAudioData(await blob.arrayBuffer()); ctx.close();
+  const off = new OfflineAudioContext(1, Math.ceil(src.duration*16000), 16000), node = off.createBufferSource();
+  node.buffer = src; node.connect(off.destination); node.start();
+  const data = (await off.startRendering()).getChannelData(0), v = new DataView(new ArrayBuffer(44 + data.length*2));
+  const tag = (at, t) => [...t].forEach((c,i) => v.setUint8(at+i, c.charCodeAt(0)));
+  tag(0,'RIFF'); v.setUint32(4, 36+data.length*2, true); tag(8,'WAVEfmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,16000,true); v.setUint32(28,32000,true); v.setUint16(32,2,true); v.setUint16(34,16,true); tag(36,'data'); v.setUint32(40, data.length*2, true);
+  data.forEach((x,i) => v.setInt16(44+i*2, Math.max(-1,Math.min(1,x))*32767, true));
+  return new Blob([v], { type:'audio/wav' });
+}
+$('send').onclick = async () => {
+  $('send').hidden = $('mic').hidden = true; say('Checking your answer...');
+  try{
+    const o = await api('dtAnswer', attempt, index, wav);
+    say('Accuracy: ' + o.pct + '%' + (o.last ? '. Final score: ' + o.average + '% - ' + (o.passed ? 'Passed' : 'Not passed') : ''));
+    $('next').hidden = o.last;
+  }catch(e){ say(e.message); $('send').hidden = $('mic').hidden = false; }
+};
+$('next').onclick = async () => {
+  $('next').hidden = true; index++;
+  try{ await show(); }catch(e){ say(e.message); index--; $('next').hidden = false; }
+};
+</script></body></html>
